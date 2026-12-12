@@ -18,17 +18,29 @@ import re
 from . import MAX_RIGHTS, Tally
 
 _LAYER = re.compile(r"^l[1-4]$")
+_KEYS = frozenset(("layer", "min_rights", "take"))
+_MAX_TAKE = 12
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def valid(spec):
     """Return ``(ok, reason)`` for a question."""
     if not isinstance(spec, dict):
         return False, "spec_shape"
-    if "layer" not in spec:
+    if set(spec) != _KEYS:
         return False, "spec_keys"
-    layer = spec.get("layer")
+    layer = spec["layer"]
     if not isinstance(layer, str) or not _LAYER.match(layer):
         return False, "spec_layer"
+    floor = spec["min_rights"]
+    if not _whole(floor) or floor < 0 or floor > MAX_RIGHTS:
+        return False, "spec_floor"
+    take = spec["take"]
+    if not _whole(take) or take < 1 or take > _MAX_TAKE:
+        return False, "spec_take"
     return True, ""
 
 
@@ -41,10 +53,12 @@ def run(index, memo, spec, tally=None):
     key = (layer, floor, take)
     ready = memo.take(key)
     if ready is not None:
+        tally.charge(1)
         return ready
     by_id = index["by_id"]
     rows = []
-    for path, ids in index["groups"].get(layer, {}).items():
+    paths = index["groups"].get(layer, {})
+    for path, ids in paths.items():
         tally.charge(1)
         rights = set()
         rules = 0
@@ -56,7 +70,7 @@ def run(index, memo, spec, tally=None):
         if len(rights) < floor:
             continue
         rows.append({"path": path, "rights": len(rights), "rules": rules})
-    rows = rows[:take]
     rows.sort(key=lambda row: (-row["rights"], -row["rules"], row["path"]))
+    rows = rows[:take]
     memo.hold(key, rows)
     return rows

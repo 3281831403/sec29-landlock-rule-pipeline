@@ -2,8 +2,9 @@
 
 A question starts at one layer, so the table keeps that layer's paths and, under
 each path, the rule ids in arrival order.  The packed form keeps one flat list
-per rule: id, layer slot, path, mask, stamp and right count.  Path lists are
-rebuilt from that list, so nothing is written twice.
+per rule: id, layer slot, path, mask and stamp; the right count is the length of
+the mask.  Layer names and path lists are rebuilt from that list, so nothing is
+written twice.
 """
 
 from __future__ import annotations
@@ -15,16 +16,24 @@ from . import Tally
 _MAGIC = "LL1"
 
 
+def _assemble(records):
+    groups = {}
+    for record in records:
+        groups.setdefault(record["layer"], {}).setdefault(record["path"], []).append(
+            record["id"]
+        )
+    return groups
+
+
 def build(records, tally=None):
     """Group admitted rules by layer, then by path."""
     tally = Tally() if tally is None else tally
-    groups = {}
-    for record in records:
+    records = list(records)
+    for _record in records:
         tally.charge(1)
-        groups.setdefault(record["layer"], {}).setdefault(record["path"], [record["id"]])
-        tally.charge(1)
+    groups = _assemble(records)
     return {
-        "records": list(records),
+        "records": records,
         "by_id": {record["id"]: record for record in records},
         "groups": groups,
         "keys": sorted(groups),
@@ -36,60 +45,44 @@ def serialize(index, tally=None):
     tally = Tally() if tally is None else tally
     names = index["keys"]
     place = {name: position for position, name in enumerate(names)}
-    rows = []
+    packed = []
     for record in index["records"]:
         tally.charge(1)
-        rows.append(
+        packed.append(
             [
                 record["id"],
                 place[record["layer"]],
                 record["path"],
                 record["access"],
                 record["seq"],
-                record["rights"],
             ]
         )
-    packed = [
-        {"id": row[0], "layer": row[1], "path": row[2], "access": row[3], "seq": row[4], "rights": row[5]}
-        for row in rows
-    ]
-    payload = {
-        "m": _MAGIC,
-        "y": names,
-        "r": packed,
-        "g": {
-            name: {path: list(ids) for path, ids in sorted(paths.items())}
-            for name, paths in sorted(index["groups"].items())
-        },
-    }
-    return json.dumps(payload, indent=1, sort_keys=True).encode("utf-8")
+    payload = [_MAGIC, names, packed]
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 def deserialize(data):
     """Rebuild a table from :func:`serialize` output."""
     payload = json.loads(data.decode("utf-8"))
-    if payload.get("m") != _MAGIC:
+    if not isinstance(payload, list) or len(payload) != 3 or payload[0] != _MAGIC:
         raise ValueError("unknown table payload")
-    names = list(payload["y"])
+    names = list(payload[1])
     records = []
-    groups = {}
-    for packed in payload["r"]:
-        rid, layer_slot, path, access, stamp, rights = packed
-        layer = names[layer_slot]
+    for rid, layer_slot, path, access, stamp in payload[2]:
+        layer = names[int(layer_slot)]
         records.append(
             {
                 "id": int(rid),
-                "layer": layer,
-                "path": path,
-                "access": access,
+                "layer": str(layer),
+                "path": str(path),
+                "access": str(access),
                 "seq": int(stamp),
-                "rights": int(rights),
+                "rights": len(access),
             }
         )
-        groups.setdefault(layer, {}).setdefault(path, []).append(int(rid))
     return {
         "records": records,
         "by_id": {record["id"]: record for record in records},
-        "groups": groups,
-        "keys": sorted(groups),
+        "groups": _assemble(records),
+        "keys": sorted(names),
     }

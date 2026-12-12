@@ -9,6 +9,10 @@ from __future__ import annotations
 from collections import OrderedDict
 
 
+def _copy(rows):
+    return [dict(row) for row in rows]
+
+
 class Memo:
     """A bounded store for assembled answers."""
 
@@ -22,18 +26,17 @@ class Memo:
         if key in self._items:
             self.hits += 1
             self._items.move_to_end(key)
-            return self._items[key]
+            return _copy(self._items[key])
         self.misses += 1
         return None
 
     def hold(self, key, rows):
         if self.capacity <= 0:
             return
-        if key in self._items:
-            self._items.move_to_end(key)
+        self._items[key] = _copy(rows)
+        self._items.move_to_end(key)
         while len(self._items) > self.capacity:
             self._items.popitem(last=False)
-        self._items[key] = rows
 
     def stats(self):
         return {"hits": self.hits, "misses": self.misses, "size": len(self._items)}
